@@ -8,7 +8,8 @@
  *   4. list_conversions：格式矩阵查询；
  *   5. 技能 file-conversion 注册；
  *   6. 真实工具执行管线往返（lossless JSON + render）；
- *   7. 插件卸载后工具注销。
+ *   7. bundle 补丁 cordis.patch.yml 是宿主可接受的顶层数组，且随包发布；
+ *   8. 插件卸载后工具注销。
  *
  * 运行：node smoke-test.mjs（需先 pnpm build）
  */
@@ -19,8 +20,10 @@ import { SkillRegistry } from '@deepseek-ai/dsh-skill';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import yaml from 'js-yaml';
 
 const plugin = await import('./build/index.js');
+const pkgManifest = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 
 // ---- 最小工具执行上下文（模拟 agent 会话内的工具调用） ----
 function makeExec() {
@@ -156,12 +159,43 @@ try {
   }
   console.log('[7] PASS: pipeline round-trip ok (lossless JSON + render), output at', pipelineResult.value.outputPath);
 
-  // ---- 8) 卸载后工具注销 ----
+  // ---- 8) bundle 补丁可被宿主接受 ----
+  // `dsh plugin add` 装完包后会调用 loadOverlayPatches 解析 dsh.bundle.patch 指向的文件，
+  // 只要它不是顶层 YAML 数组就整包回滚：
+  //   "dsh: overlay .../cordis.patch.yml must be a top-level YAML array of loader patch entries"
+  // 0.1.0/0.1.2 的 cordis.patch.yml 全是注释，yaml.load 得到 null，正是这个失败。
+  const patchRel = pkgManifest.dsh?.bundle?.patch;
+  if (typeof patchRel !== 'string') {
+    throw new Error('package.json is missing dsh.bundle.patch');
+  }
+  if (!patchRel.replace(/^\.\//, '').startsWith('cordis')) {
+    throw new Error(`unexpected dsh.bundle.patch: ${patchRel}`);
+  }
+  const shippedPatch = patchRel.replace(/^\.\//, '');
+  if (!(pkgManifest.files ?? []).some((glob) => glob === shippedPatch)) {
+    throw new Error(`${shippedPatch} is not listed in package.json "files", it would not be published`);
+  }
+  const patchEntries = yaml.load(readFileSync(new URL(patchRel, import.meta.url), 'utf8'));
+  if (!Array.isArray(patchEntries) || patchEntries.length === 0) {
+    throw new Error(`${shippedPatch} must be a non-empty top-level YAML array, got ${JSON.stringify(patchEntries)}`);
+  }
+  for (const entry of patchEntries) {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(`${shippedPatch} entry must be a mapping (a loader patch entry), got ${JSON.stringify(entry)}`);
+    }
+  }
+  const inserted = patchEntries.flatMap((entry) => entry.insert ?? []);
+  if (!inserted.some((row) => row?.name === pkgManifest.name)) {
+    throw new Error(`${shippedPatch} has no insert row naming ${pkgManifest.name}, install would not enable the plugin`);
+  }
+  console.log(`[8] PASS: ${shippedPatch} parses as ${patchEntries.length} patch entr${patchEntries.length === 1 ? 'y' : 'ies'} and inserts ${pkgManifest.name}`);
+
+  // ---- 9) 卸载后工具注销 ----
   await fiber.dispose();
   if (tools.get('convert_file') !== undefined) {
     throw new Error('convert_file still registered after dispose');
   }
-  console.log('[8] PASS: tools unregistered on plugin dispose');
+  console.log('[9] PASS: tools unregistered on plugin dispose');
 } finally {
   rmSync(workDir, { recursive: true, force: true });
 }

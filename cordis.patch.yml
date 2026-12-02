@@ -1,30 +1,27 @@
-# cordis.patch.yml —— 启用本插件的示例配置（默认全部注释）
+# cordis.patch.yml —— bundle 补丁
 #
-# 用法：把取消注释的段落合并到 profile 的补丁层：
-#   $DSH_HOME/profiles/<profile>/cordis.patch.yml
-# 前提：dsh plugin --profile web add <本包路径>
+# package.json 的 dsh.bundle.patch 指向本文件：`dsh plugin add` 装好包后，
+# 宿主把它并入 loader 条目树，插件随即启用，不需要再手工往 profile 的
+# cordis.patch.yml 追加条目。
 #
-# 补丁层规则：
-#   - insert 追加插件行；id 是行的唯一标识（后续补丁靠 id 定位）
-#   - config 按插件 Config schema 校验；保存即热重载
-#   - disabled: true 禁用；支持 !!js 表达式（如按平台条件启用）
+# 必须是顶层 YAML 数组，否则安装被拒：
+#   dsh: overlay .../cordis.patch.yml must be a top-level YAML array of loader patch entries
 
-# 完整启用（config 字段见 src/index.ts 的 Config，均有默认值）
-# - insert:
-#     - id: file-converter
-#       name: dsh-converter
-#       config:
-#         enableTools: true        # convert_file / list_conversions / check_converters
-#         enableSkill: true        # file-conversion 技能
-#         maxFileSizeMb: 500       # 单文件大小上限（MB）
-#         timeoutMs: 300000        # 外部 CLI 转换超时（毫秒）
+- insert:
+    - id: file-converter
+      name: dsh-converter
+      config:
+        enableTools: true        # convert_file / list_conversions / check_converters
+        enableSkill: true        # file-conversion 技能
+        maxFileSizeMb: 500       # 单文件大小上限（MB）
+        timeoutMs: 300000        # 外部 CLI 转换超时（毫秒）
 
-# 覆盖配置（热更新，不用重启）
+# 改配置或禁用：不要改 node_modules 里的这份（升级会被覆盖），
+# 追加到 $DSH_HOME/profiles/<profile>/cordis.patch.yml，靠 id 定位：
+#
 # - id: file-converter
 #   config:
 #     maxFileSizeMb: 200
-#     timeoutMs: 600000
-
-# 禁用（改回 false 恢复）
+#
 # - id: file-converter
 #   disabled: true

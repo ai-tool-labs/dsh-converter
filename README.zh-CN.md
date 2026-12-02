@@ -38,24 +38,32 @@ dsh plugin --profile web add /path/to/dsh-plugins/packages/dsh-converter
 
 | dsh-converter | DSH |
 | ------------- | --- |
-| `0.1.2+`      | `>= 0.2.2-rc.5, < 0.3.0` |
+| `0.1.3+`      | `>= 0.2.2-rc.5, < 0.3.0` |
 | `0.1.1`       | `0.2.1-alpha.1` – `0.2.2-rc.3` |
+
+`0.1.0` 与 `0.1.2` 装不上：它们的 `cordis.patch.yml` 整份都是注释，解析结果是 `null`，而
+profile 加载器只接受顶层 YAML 数组。两者已在 npm 上标记 deprecated；另外 pnpm 有发布冷却期，
+刚发版时 `add dsh-converter` 可能仍选中旧版本，要确保装到新版请写死（`add dsh-converter@0.1.3`）。
 
 从 `0.2.2-rc.3` 起，工具执行器是独立插件（`@deepseek-ai/dsh-tool-executor-native` 或 `-ptc`）；桌面端与 Web 端自带组合已挂载其一，无需额外配置。从 `0.2.2-rc.5` 起注册表会把每个工具结果校验为 **lossless JSON**，并通过定义里的 `output.render` 渲染内容，因此本插件的工具不会返回 `undefined` 字段。该版本中定义上的 `timeoutMs` 只是声明式约定——本插件在拉起外部 CLI 时自行执行 `timeoutMs`。
 
 ### 在 profile 中启用
 
-在 `<profile>/cordis.patch.yml` 中追加如下内容（随包附带的 `cordis.patch.yml` 提供了全部选项的注释示例）：
+装完即可用，不用再手工配置：本包自带 bundle 补丁（`cordis.patch.yml`，由
+`dsh.bundle.patch` 声明），profile 启动时会把 `file-converter` 条目插进去。装好后重启一次
+harness，三个工具就出现了。
+
+改配置或禁用，靠 id 从自己的补丁层覆盖，不要改 `node_modules` 里那份（升级会被替换）：
 
 ```yaml
-- insert:
-    - id: file-converter
-      name: dsh-converter
-      config:
-        enableTools: true
-        enableSkill: true
-        maxFileSizeMb: 500      # 单文件上限（默认 500MB，与 Web 版一致）
-        timeoutMs: 300000       # 外部 CLI 超时（默认 5 分钟）
+# <profile>/cordis.patch.yml —— 在 bundle 层之后追加
+- id: file-converter
+  config:
+    maxFileSizeMb: 200      # 单文件上限（默认 500MB，与 Web 版一致）
+    timeoutMs: 600000       # 外部 CLI 超时（默认 5 分钟）
+
+# - id: file-converter
+#   disabled: true
 ```
 
 ## 3. 使用示例

@@ -43,25 +43,34 @@ dsh plugin --profile web add /path/to/dsh-plugins/packages/dsh-converter
 
 | dsh-converter | DSH |
 | ------------- | --- |
-| `0.1.2+`      | `>= 0.2.2-rc.5, < 0.3.0` |
+| `0.1.3+`      | `>= 0.2.2-rc.5, < 0.3.0` |
 | `0.1.1`       | `0.2.1-alpha.1` – `0.2.2-rc.3` |
+
+`0.1.0` and `0.1.2` cannot be installed — their `cordis.patch.yml` was entirely comments, which
+parses to `null`, and the profile loader refuses anything that is not a top-level YAML array. Both
+are deprecated on npm; `pnpm` also has a release-age cooldown, so `add dsh-converter` right after a
+release may still pick an older version — pin it (`add dsh-converter@0.1.3`) to be sure.
 
 Since `0.2.2-rc.3` the tool executor is a separate plugin (`@deepseek-ai/dsh-tool-executor-native` or `-ptc`); the stock Desktop and Web profiles already mount one, so nothing extra is required. From `0.2.2-rc.5` the registry validates every tool result as **lossless JSON** and renders content through the definition's `output.render`, so the tools here never return `undefined` fields. `timeoutMs` on a definition is declarative in this DSH version — the converter still enforces `timeoutMs` itself when spawning external CLIs.
 
 ### Enable in the profile
 
-Append the following to `<profile>/cordis.patch.yml` (the shipped `cordis.patch.yml` shows all
-options, commented out):
+Nothing to do beyond installing — the package ships a bundle patch
+(`cordis.patch.yml`, registered as `dsh.bundle.patch`) that inserts the `file-converter` entry
+when the profile starts. Restart the harness once after installing and the three tools appear.
+
+Config and disabling are done by id from your own patch layer, never by editing the copy under
+`node_modules` (an upgrade replaces it):
 
 ```yaml
-- insert:
-    - id: file-converter
-      name: dsh-converter
-      config:
-        enableTools: true
-        enableSkill: true
-        maxFileSizeMb: 500      # per-file size limit (default 500MB, matches the Web version)
-        timeoutMs: 300000       # external CLI timeout (default 5 minutes)
+# <profile>/cordis.patch.yml — appended after the bundle layers
+- id: file-converter
+  config:
+    maxFileSizeMb: 200      # per-file size limit (default 500MB, matches the Web version)
+    timeoutMs: 600000       # external CLI timeout (default 5 minutes)
+
+# - id: file-converter
+#   disabled: true
 ```
 
 ## 3. Usage examples

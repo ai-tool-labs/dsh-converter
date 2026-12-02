@@ -1,6 +1,6 @@
 {
   "name": "dsh-converter",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "DSH File Converter: local file conversion across 20 tool chains and 1000+ format pairs — convert files, query the format matrix, and check converter availability via model tools.  DSH 文件格式转换插件：跨 20 个转换器、覆盖 1000+ 格式对，以模型工具提供本地文件转换、格式矩阵查询与转换器可用性检测",
   "license": "MIT",
   "author": "ai-tool-labs",
@@ -40,6 +40,7 @@
     "build/**/*.js",
     "build/**/*.d.ts",
     "cordis.patch.yml",
+    "LICENSE",
     "README.md",
     "README.zh-CN.md"
   ],
@@ -86,6 +87,7 @@
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
     "@deepseek-ai/schemastery": "~3.19.0",
     "@types/node": "^24.0.0",
+    "js-yaml": "^4.1.0",
     "typescript": "^5.6.0"
   },
   "engines": {
