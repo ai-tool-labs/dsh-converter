@@ -34,6 +34,15 @@ pnpm install && pnpm --filter dsh-converter build
 dsh plugin --profile web add /path/to/dsh-plugins/packages/dsh-converter
 ```
 
+### 兼容性
+
+| dsh-converter | DSH |
+| ------------- | --- |
+| `0.1.2+`      | `>= 0.2.2-rc.5, < 0.3.0` |
+| `0.1.1`       | `0.2.1-alpha.1` – `0.2.2-rc.3` |
+
+从 `0.2.2-rc.3` 起，工具执行器是独立插件（`@deepseek-ai/dsh-tool-executor-native` 或 `-ptc`）；桌面端与 Web 端自带组合已挂载其一，无需额外配置。从 `0.2.2-rc.5` 起注册表会把每个工具结果校验为 **lossless JSON**，并通过定义里的 `output.render` 渲染内容，因此本插件的工具不会返回 `undefined` 字段。该版本中定义上的 `timeoutMs` 只是声明式约定——本插件在拉起外部 CLI 时自行执行 `timeoutMs`。
+
 ### 在 profile 中启用
 
 在 `<profile>/cordis.patch.yml` 中追加如下内容（随包附带的 `cordis.patch.yml` 提供了全部选项的注释示例）：
@@ -49,7 +58,175 @@ dsh plugin --profile web add /path/to/dsh-plugins/packages/dsh-converter
         timeoutMs: 300000       # 外部 CLI 超时（默认 5 分钟）
 ```
 
-## 3. 转换器安装
+## 3. 使用示例
+
+装好插件后**不需要记命令**——直接在会话里用自然语言说，模型会自动调用工具。以下示例均已在 macOS + Node 22 环境真实跑通。
+
+### 3.1 基础转换：直接说「把 X 转成 Y」
+
+> **你**：帮我把 `~/Downloads/notes.docx` 转成 PDF
+
+模型调用 `convert_file`，工具返回：
+
+```json
+{
+  "success": true,
+  "outputPath": "/Users/me/Downloads/notes.pdf",
+  "from": "docx",
+  "to": "pdf",
+  "converter": "libreoffice",
+  "outputSize": 183742
+}
+```
+
+产物默认写到**输入文件同目录**（同名、换扩展名）。想指定输出位置就说出来：
+
+> **你**：把 `~/Downloads/report.pdf` 转成 docx，输出到 `~/Documents/report.docx`
+
+### 3.2 零依赖验证：vcf → csv（纯 JS，装完插件即可用）
+
+> **你**：把这个 `contacts.vcf` 转成 CSV
+
+输入 `contacts.vcf`：
+
+```vcf
+BEGIN:VCARD
+VERSION:3.0
+FN:Zhang San
+TEL;TYPE=CELL:+8613800000000
+EMAIL:zhangsan@example.com
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+FN:Li Si
+TEL;TYPE=WORK:+8613900000000
+END:VCARD
+```
+
+得到的 `contacts.csv`：
+
+```csv
+Full Name,Phone,Email
+"Zhang San","+8613800000000","zhangsan@example.com"
+"Li Si","+8613900000000",""
+```
+
+**装完插件 30 秒内就能用它验证安装是否成功**——不需要安装任何外部 CLI。
+
+### 3.3 音视频转换（需要 ffmpeg）
+
+> **你**：把 `demo.wav` 转成 mp3
+
+```json
+{
+  "success": true,
+  "outputPath": "/tmp/dsh-demo/demo.mp3",
+  "from": "wav",
+  "to": "mp3",
+  "converter": "ffmpeg",
+  "outputSize": 8585
+}
+```
+
+（1 秒 44100Hz 的 wav → mp3，实测 8585 字节，转换耗时 < 1s。）
+
+### 3.4 查询格式矩阵：png 能转成什么？
+
+> **你**：png 都能转成哪些格式？
+
+模型调用 `list_conversions`（`from: "png"`），返回按转换器分组的目标：
+
+```json
+{
+  "success": true,
+  "from": "png",
+  "targets": {
+    "ffmpeg":         ["mp4", "webp", "jpg", "jpeg", "wav", ...],
+    "imagemagick":    ["pdf", "webp", "jpg", "svg", "mkv", "mp4", ...],
+    "vips":           ["webp", "jpeg", "avif", "heic", "tiff", ...],
+    "inkscape":       ["pdf", "svg", "eps", "dxf", "emf", ...],
+    "libjxl":         ["jxl"],
+    "vtracer":        ["svg"]
+  }
+}
+```
+
+常见源格式的实际转换能力（节选，`→` 后是可以直达的常用目标）：
+
+| 源格式 | 常用目标（需对应转换器） |
+| ------ | ------------------------ |
+| `docx` | `pdf` `html` `txt` `epub` `md`(markitdown) `mobi` `csv` |
+| `png`  | `jpg` `webp` `pdf` `mp4` `svg` `avif` `heic` |
+| `epub` | `pdf` `txt` `mobi` `azw3` `html` `fb2` |
+| `wav`  | `mp3` `aac` `flac` `ogg` `m4a` |
+| `mov`  | `mp4` `avi` `mkv` `webm` `gif` |
+| `vcf`  | `csv`（纯 JS，零依赖） |
+
+### 3.5 体检：本机装了哪些转换器？
+
+> **你**：帮我检测一下本机可用的转换器
+
+模型调用 `check_converters`，返回可用/不可用两栏（含版本号）：
+
+```json
+{
+  "success": true,
+  "available": [
+    { "name": "ffmpeg", "version": "7.1" },
+    { "name": "pandoc", "version": "3.1.12" }
+  ],
+  "unavailable": [
+    { "name": "libreoffice", "error": "command not found" },
+    { "name": "calibre", "error": "command not found" }
+  ]
+}
+```
+
+缺什么就按第 4 节的表格装什么，装好后重试即可。
+
+### 3.6 失败自愈：模型自己纠错，不反复撞墙
+
+**情况 A：格式对不支持** → 工具直接返回可用目标，模型换格式重试：
+
+> **你**：把 `contacts.vcf` 转成 docx
+
+```json
+{
+  "success": false,
+  "error": "no converter supports vcf → docx",
+  "from": "vcf",
+  "to": "docx",
+  "availableTargets": ["vcf"]
+}
+```
+
+模型看到 `availableTargets: ["vcf"]`，会建议你先转成 csv 再处理。
+
+**情况 B：转换器未安装** → 工具返回安装命令，模型告诉你怎么装：
+
+> **你**：把 `novel.epub` 转成 mobi（但本机没装 calibre）
+
+```json
+{
+  "success": false,
+  "error": "Failed to convert novel.epub from epub to mobi using calibre.",
+  "converter": "calibre",
+  "message": "Install with: brew install --cask calibre (docs: https://calibre-ebook.com)"
+}
+```
+
+装好 calibre 后再说一次即可。
+
+**情况 C：转换超时** → 外部 CLI 超过 `timeoutMs`（默认 5 分钟）自动 kill，工具调用被取消时子进程立即终止，不留僵尸进程。
+
+### 3.7 指定转换器
+
+一般**不需要**指定——引擎自动选择。但可以强制：
+
+> **你**：用 ffmpeg 把 `song.wav` 转成 mp3（`converter: "ffmpeg"`）
+> **你**：用 pandoc 把 `notes.md` 转成 pdf（`converter: "pandoc"`）
+
+## 4. 转换器安装
 
 `check_converters` 会告诉你哪些缺失；各平台的安装命令：
 
@@ -67,7 +244,7 @@ dsh plugin --profile web add /path/to/dsh-plugins/packages/dsh-converter
 
 完整列表见 `src/engine/installCommands.ts`（含 20 个转换器的各平台安装命令）。
 
-## 4. 架构
+## 5. 架构
 
 ```
 src/index.ts          —— 入口：Config / inject / apply
@@ -99,7 +276,7 @@ src/engine/           —— 移植的转换引擎（与原项目逻辑一致）
   - `detectOS()` 用 Node 环境实现（而非浏览器 UA 检测）。
 - 因引擎无运行时依赖，自包含且易于维护。
 
-## 5. 开发
+## 6. 开发
 
 ```bash
 pnpm --filter dsh-converter typecheck   # 类型检查

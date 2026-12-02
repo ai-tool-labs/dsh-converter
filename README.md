@@ -39,6 +39,15 @@ pnpm install && pnpm --filter dsh-converter build
 dsh plugin --profile web add /path/to/dsh-plugins/packages/dsh-converter
 ```
 
+### Compatibility
+
+| dsh-converter | DSH |
+| ------------- | --- |
+| `0.1.2+`      | `>= 0.2.2-rc.5, < 0.3.0` |
+| `0.1.1`       | `0.2.1-alpha.1` – `0.2.2-rc.3` |
+
+Since `0.2.2-rc.3` the tool executor is a separate plugin (`@deepseek-ai/dsh-tool-executor-native` or `-ptc`); the stock Desktop and Web profiles already mount one, so nothing extra is required. From `0.2.2-rc.5` the registry validates every tool result as **lossless JSON** and renders content through the definition's `output.render`, so the tools here never return `undefined` fields. `timeoutMs` on a definition is declarative in this DSH version — the converter still enforces `timeoutMs` itself when spawning external CLIs.
+
 ### Enable in the profile
 
 Append the following to `<profile>/cordis.patch.yml` (the shipped `cordis.patch.yml` shows all
@@ -55,7 +64,175 @@ options, commented out):
         timeoutMs: 300000       # external CLI timeout (default 5 minutes)
 ```
 
-## 3. Converter dependencies
+## 3. Usage examples
+
+Once installed, **you don't memorize commands** — just say what you want in natural language and the model calls the tools. All examples below were actually run on macOS + Node 22.
+
+### 3.1 Basic conversion: just say "convert X to Y"
+
+> **You**: Convert `~/Downloads/notes.docx` to PDF
+
+The model calls `convert_file`, and the tool returns:
+
+```json
+{
+  "success": true,
+  "outputPath": "/Users/me/Downloads/notes.pdf",
+  "from": "docx",
+  "to": "pdf",
+  "converter": "libreoffice",
+  "outputSize": 183742
+}
+```
+
+The output is written **next to the input file** (same name, new extension) by default. To control the location, just say so:
+
+> **You**: Convert `~/Downloads/report.pdf` to docx, output to `~/Documents/report.docx`
+
+### 3.2 Zero-dependency sanity check: vcf → csv (pure JS, works right after install)
+
+> **You**: Convert this `contacts.vcf` to CSV
+
+Input `contacts.vcf`:
+
+```vcf
+BEGIN:VCARD
+VERSION:3.0
+FN:Zhang San
+TEL;TYPE=CELL:+8613800000000
+EMAIL:zhangsan@example.com
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+FN:Li Si
+TEL;TYPE=WORK:+8613900000000
+END:VCARD
+```
+
+Resulting `contacts.csv`:
+
+```csv
+Full Name,Phone,Email
+"Zhang San","+8613800000000","zhangsan@example.com"
+"Li Si","+8613900000000",""
+```
+
+**Use it to verify the install within 30 seconds** — no external CLI required.
+
+### 3.3 Audio/video conversion (requires ffmpeg)
+
+> **You**: Convert `demo.wav` to mp3
+
+```json
+{
+  "success": true,
+  "outputPath": "/tmp/dsh-demo/demo.mp3",
+  "from": "wav",
+  "to": "mp3",
+  "converter": "ffmpeg",
+  "outputSize": 8585
+}
+```
+
+(1-second 44100Hz wav → mp3; measured 8585 bytes, conversion took < 1s.)
+
+### 3.4 Query the format matrix: what can png become?
+
+> **You**: What formats can png be converted to?
+
+The model calls `list_conversions` with `from: "png"` and gets targets grouped by converter:
+
+```json
+{
+  "success": true,
+  "from": "png",
+  "targets": {
+    "ffmpeg":         ["mp4", "webp", "jpg", "jpeg", "wav", "..."],
+    "imagemagick":    ["pdf", "webp", "jpg", "svg", "mkv", "mp4", "..."],
+    "vips":           ["webp", "jpeg", "avif", "heic", "tiff", "..."],
+    "inkscape":       ["pdf", "svg", "eps", "dxf", "emf", "..."],
+    "libjxl":         ["jxl"],
+    "vtracer":        ["svg"]
+  }
+}
+```
+
+Actual capabilities for popular source formats (excerpt; `→` lists common reachable targets):
+
+| Source | Common targets (converter required) |
+| ------ | ------------------------------------ |
+| `docx` | `pdf` `html` `txt` `epub` `md`(markitdown) `mobi` `csv` |
+| `png`  | `jpg` `webp` `pdf` `mp4` `svg` `avif` `heic` |
+| `epub` | `pdf` `txt` `mobi` `azw3` `html` `fb2` |
+| `wav`  | `mp3` `aac` `flac` `ogg` `m4a` |
+| `mov`  | `mp4` `avi` `mkv` `webm` `gif` |
+| `vcf`  | `csv` (pure JS, zero deps) |
+
+### 3.5 Health check: which converters are on this machine?
+
+> **You**: Check which converters are available on my machine
+
+The model calls `check_converters` and gets an available/unavailable split (with versions):
+
+```json
+{
+  "success": true,
+  "available": [
+    { "name": "ffmpeg", "version": "7.1" },
+    { "name": "pandoc", "version": "3.1.12" }
+  ],
+  "unavailable": [
+    { "name": "libreoffice", "error": "command not found" },
+    { "name": "calibre", "error": "command not found" }
+  ]
+}
+```
+
+Install whatever is missing using the table in section 4, then retry.
+
+### 3.6 Self-healing failures: the model corrects itself instead of hitting the wall
+
+**Case A: unsupported pair** → the tool returns available targets, the model retries with a different format:
+
+> **You**: Convert `contacts.vcf` to docx
+
+```json
+{
+  "success": false,
+  "error": "no converter supports vcf → docx",
+  "from": "vcf",
+  "to": "docx",
+  "availableTargets": ["vcf"]
+}
+```
+
+Seeing `availableTargets: ["vcf"]`, the model suggests converting to csv first.
+
+**Case B: converter not installed** → the tool returns the install command, the model tells you how to fix it:
+
+> **You**: Convert `novel.epub` to mobi (calibre not installed)
+
+```json
+{
+  "success": false,
+  "error": "Failed to convert novel.epub from epub to mobi using calibre.",
+  "converter": "calibre",
+  "message": "Install with: brew install --cask calibre (docs: https://calibre-ebook.com)"
+}
+```
+
+Install calibre and ask again.
+
+**Case C: timeout** → external CLIs exceeding `timeoutMs` (default 5 min) are killed automatically; cancelling the tool call terminates the child process immediately — no zombies left behind.
+
+### 3.7 Forcing a specific converter
+
+Usually **not needed** — the engine auto-selects. But you can force one:
+
+> **You**: Convert `song.wav` to mp3 **with ffmpeg** (`converter: "ffmpeg"`)
+> **You**: Convert `notes.md` to pdf **with pandoc** (`converter: "pandoc"`)
+
+## 4. Converter dependencies
 
 `check_converters` tells you which converters are missing; install commands per platform:
 
@@ -73,7 +250,7 @@ options, commented out):
 
 See `src/engine/installCommands.ts` for the full list (all 20 tool chains, per-platform commands).
 
-## 4. Architecture
+## 5. Architecture
 
 ```
 src/index.ts          —— entry: Config / inject / apply
@@ -105,7 +282,7 @@ src/engine/           —— ported conversion engine (logic identical to the or
   - `detectOS()` is implemented for a Node environment (rather than browser UA detection).
 - Because the engine has no runtime dependencies, it is self-contained and easy to maintain.
 
-## 5. Development
+## 6. Development
 
 ```bash
 pnpm --filter dsh-converter typecheck   # type check

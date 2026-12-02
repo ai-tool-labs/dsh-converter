@@ -6,12 +6,15 @@
  *   2. convert_file：vcf → csv（纯 JS 转换器，无需外部 CLI）—— 产物落盘、内容正确；
  *   3. convert_file：不支持的格式对 → 返回 availableTargets 帮助模型纠正；
  *   4. list_conversions：格式矩阵查询；
- *   5. 插件卸载后工具注销。
+ *   5. 技能 file-conversion 注册；
+ *   6. 真实工具执行管线往返（lossless JSON + render）；
+ *   7. 插件卸载后工具注销。
  *
  * 运行：node smoke-test.mjs（需先 pnpm build）
  */
 import { Context } from '@deepseek-ai/cordis';
 import { ToolRuntime } from '@deepseek-ai/dsh-tools';
+import { ToolExecutionPipeline, executeToolBatch } from '@deepseek-ai/dsh-tools/pipeline';
 import { SkillRegistry } from '@deepseek-ai/dsh-skill';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
@@ -35,7 +38,9 @@ function makeExec() {
 const ctx = new Context();
 const sysPromptStub = { tools: () => {}, section: () => () => {} };
 ctx.provide('systemPrompt', sysPromptStub);
-await (await ctx.plugin(ToolRuntime, { mode: 'native' })).await();
+// 0.2.2-rc.3 起 ToolRuntime 不再接受 mode（执行器已拆成独立插件），
+// 冒烟测试直接调用工具定义的 execute()，因此空配置即可。
+await (await ctx.plugin(ToolRuntime, {})).await();
 await (await ctx.plugin(SkillRegistry, {})).await();
 
 const config = { enableTools: true, enableSkill: true, maxFileSizeMb: 500, timeoutMs: 30_000 };
@@ -116,12 +121,47 @@ try {
   console.log('     note: vcf is pure-JS (always works); ffmpeg installed =',
     (checks.available ?? []).some((c) => c.name === 'ffmpeg'));
 
-  // ---- 6) 卸载后工具注销 ----
+  // ---- 6) 技能注册：file-conversion 出现在技能目录 ----
+  const skills = await ctx.skills.list();
+  if (!skills.some((s) => s.name === 'file-conversion')) {
+    throw new Error(`file-conversion skill missing, got: ${skills.map((s) => s.name).join(',')}`);
+  }
+  console.log('[6] PASS: file-conversion skill registered');
+
+  // ---- 7) 真实执行管线：参数/输出 schema 校验 + content 渲染 ----
+  // 0.2.2-rc.5 的管线要求工具返回 lossless JSON（undefined、NaN、BigInt 都会被拒），
+  // 并且校验 output.schema、调用 render()——直接调 execute() 覆盖不到这一层。
+  const pipeline = new ToolExecutionPipeline(ctx);
+  const pipelineBatch = await executeToolBatch({
+    calls: [{
+      type: 'tool-call',
+      id: 'smoke-pipeline-call',
+      name: 'convert_file',
+      arguments: { inputPath, to: 'csv', outputPath: join(workDir, 'pipeline.csv') },
+    }],
+    signal: AbortSignal.timeout(60_000),
+  }, pipeline, () => 4);
+  const pipelineResult = pipelineBatch.results[0].result;
+  const pipelineText = pipelineResult.content
+    .map((block) => (block.type === 'text' ? block.text : ''))
+    .join('');
+  if (pipelineResult.isError) {
+    throw new Error(`pipeline convert_file failed: ${pipelineText}`);
+  }
+  if (!pipelineResult.value?.success || !pipelineText.startsWith('Converted ')) {
+    throw new Error(`pipeline convert_file returned unexpected value/content: ${JSON.stringify(pipelineResult.value)} / ${pipelineText}`);
+  }
+  if (!existsSync(pipelineResult.value.outputPath)) {
+    throw new Error(`pipeline output file missing: ${pipelineResult.value.outputPath}`);
+  }
+  console.log('[7] PASS: pipeline round-trip ok (lossless JSON + render), output at', pipelineResult.value.outputPath);
+
+  // ---- 8) 卸载后工具注销 ----
   await fiber.dispose();
   if (tools.get('convert_file') !== undefined) {
     throw new Error('convert_file still registered after dispose');
   }
-  console.log('[6] PASS: tools unregistered on plugin dispose');
+  console.log('[8] PASS: tools unregistered on plugin dispose');
 } finally {
   rmSync(workDir, { recursive: true, force: true });
 }

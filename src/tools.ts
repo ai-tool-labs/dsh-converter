@@ -273,7 +273,7 @@ export function applyFileConverterTools(ctx: Context, config: FileConverterConfi
           ...hint ? { message: hint } : {},
           from,
           to,
-          converter: converter ?? undefined,
+          ...converter ? { converter } : {},
         };
       }
       if (typeof result === "string" && result === "File type not supported") {
@@ -293,7 +293,7 @@ export function applyFileConverterTools(ctx: Context, config: FileConverterConfi
           error: `converter reported success but no output file was created at ${outputPath}`,
           from,
           to,
-          converter: args.converter,
+          ...args.converter ? { converter: args.converter } : {},
         };
       }
       return {
@@ -303,7 +303,7 @@ export function applyFileConverterTools(ctx: Context, config: FileConverterConfi
         to,
         converter: args.converter ?? inferConverter(from, to) ?? "auto",
         outputSize: statSync(outputPath).size,
-        message: typeof result === "string" && result !== "Done" ? result : undefined,
+        ...typeof result === "string" && result !== "Done" ? { message: result } : {},
       };
     },
   }));
